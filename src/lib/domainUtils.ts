@@ -1,0 +1,633 @@
+import {
+  AppraisalRecord,
+  AppraisalStatus,
+  CaseStatus,
+  ItemRecord,
+  VendorRecord,
+  VendorReplyFormat,
+} from '../types/domain';
+
+const CIRCLED_NUMBERS = [
+  '①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩',
+  '⑪', '⑫', '⑬', '⑭', '⑮', '⑯', '⑰', '⑱', '⑲', '⑳',
+];
+
+export function formatItemCircleNumber(num: number): string {
+  if (num >= 1 && num <= CIRCLED_NUMBERS.length) {
+    return CIRCLED_NUMBERS[num - 1];
+  }
+  return `(${num})`;
+}
+
+export function getTodayDateStr(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function parseDateParts(dateStr: string): Date {
+  const [y, m, d] = dateStr.split('-').map((v) => parseInt(v, 10));
+  return new Date(y, (m || 1) - 1, d || 1);
+}
+
+function formatDateParts(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function addCalendarDaysStr(dateStr: string, offsetDays: number): string {
+  const date = parseDateParts(dateStr);
+  date.setDate(date.getDate() + offsetDays);
+  return formatDateParts(date);
+}
+
+/**
+ * 業者の回答日起算で価格保証期限を算出（土日除外フラグ対応）
+ */
+export function calculateExpirationDate(
+  repliedDate: string,
+  guaranteeDays: number,
+  excludeWeekends: boolean
+): string | null {
+  if (!repliedDate) return null;
+  if (guaranteeDays <= 0) return repliedDate;
+
+  const cursor = parseDateParts(repliedDate);
+  if (!excludeWeekends) {
+    cursor.setDate(cursor.getDate() + guaranteeDays);
+    return formatDateParts(cursor);
+  }
+
+  let remaining = guaranteeDays;
+  while (remaining > 0) {
+    cursor.setDate(cursor.getDate() + 1);
+    const day = cursor.getDay(); // 0 = Sun, 6 = Sat
+    if (day !== 0 && day !== 6) {
+      remaining -= 1;
+    }
+  }
+  return formatDateParts(cursor);
+}
+
+export function getRemainingDays(
+  expirationDate: string | null,
+  referenceDateStr: string = getTodayDateStr()
+): number | null {
+  if (!expirationDate) return null;
+  const exp = parseDateParts(expirationDate).getTime();
+  const ref = parseDateParts(referenceDateStr).getTime();
+  return Math.round((exp - ref) / (1000 * 60 * 60 * 24));
+}
+
+export type DeadlineSeverity = 'expired' | 'today' | 'warning' | 'safe' | 'none';
+
+export function getDeadlineSeverity(remainingDays: number | null): DeadlineSeverity {
+  if (remainingDays === null) return 'none';
+  if (remainingDays < 0) return 'expired';
+  if (remainingDays === 0) return 'today';
+  if (remainingDays <= 2) return 'warning';
+  return 'safe';
+}
+
+export function formatDeadlineLabel(remainingDays: number | null): string {
+  if (remainingDays === null) return '期限未設定';
+  if (remainingDays < 0) return `${Math.abs(remainingDays)}日超過`;
+  if (remainingDays === 0) return '本日まで';
+  return `残り${remainingDays}日`;
+}
+
+export function formatJPY(amount: number | null | undefined): string {
+  if (amount === null || amount === undefined || Number.isNaN(amount)) return '—';
+  return `¥${Math.round(amount).toLocaleString('ja-JP')}`;
+}
+
+export function formatDateSlash(dateStr: string | null | undefined): string {
+  if (!dateStr) return '—';
+  return dateStr.replace(/-/g, '/');
+}
+
+export const CASE_STATUS_LABEL: Record<CaseStatus, string> = {
+  draft: '依頼前',
+  requesting: '査定待ち',
+  collecting: '回収中',
+  decided: '売却先決定済',
+};
+
+export const APPRAISAL_STATUS_LABEL: Record<AppraisalStatus, string> = {
+  confirmed: '確定',
+  estimated: '概算',
+  rejected: '査定不可',
+  pending: '未回答',
+};
+
+export const VENDOR_FORMAT_LABEL: Record<VendorReplyFormat, string> = {
+  template: 'テンプレ回答（番号＋金額）',
+  top_to_bottom: '上から順に金額のみ',
+  bottom_to_top: '下から順に金額のみ',
+  with_item_name: '商品名＋金額',
+  image_quote: '写真引用リプライ',
+};
+
+/**
+ * Canvas API を用いて画像を長辺800px以下・JPEG品質0.7にリサイズしてBase64化する
+ */
+export function resizeImageToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('画像の読み込みに失敗しました'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('画像のデコードに失敗しました'));
+      img.onload = () => {
+        const maxSide = 800;
+        let { width, height } = img;
+        if (width > maxSide || height > maxSide) {
+          if (width >= height) {
+            height = Math.round((height * maxSide) / width);
+            width = maxSide;
+          } else {
+            width = Math.round((width * maxSide) / height);
+            height = maxSide;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvasコンテキストの生成に失敗しました'));
+          return;
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', 0.7));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
+ * LINE送信用テキストの生成
+ */
+export function buildLineRequestText(
+  caseId: string,
+  items: ItemRecord[],
+  origin: string,
+  mode: 'with_url' | 'text_only'
+): string {
+  const sorted = [...items].sort((a, b) => a.itemNumber - b.itemNumber);
+  const itemLines = sorted
+    .map((item) => `${formatItemCircleNumber(item.itemNumber)}${item.name}\n金額：`)
+    .join('\n\n');
+
+  if (mode === 'with_url') {
+    return [
+      'いつもお世話になっております。下記商品の査定をお願いいたします。',
+      `商品写真URL：${origin}/share/${caseId}`,
+      '',
+      itemLines,
+    ].join('\n');
+  }
+
+  const rangeStr =
+    sorted.length <= 1
+      ? formatItemCircleNumber(1)
+      : `${formatItemCircleNumber(sorted[0].itemNumber)}〜${formatItemCircleNumber(
+          sorted[sorted.length - 1].itemNumber
+        )}`;
+
+  return [
+    `いつもお世話になっております。お送りした写真${rangeStr}の査定をお願いいたします。`,
+    '',
+    itemLines,
+  ].join('\n');
+}
+
+/**
+ * 全角数字を半角に変換
+ */
+function normalizeDigits(input: string): string {
+  return input
+    .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/，/g, ',')
+    .replace(/．/g, '.');
+}
+
+/**
+ * 文字列から金額・査定不可・概算ステータスを抽出
+ */
+function extractAmountAndStatus(raw: string): {
+  recognized: boolean;
+  amount: number | null;
+  status: AppraisalStatus;
+} {
+  const text = normalizeDigits(raw).trim();
+  if (!text) return { recognized: false, amount: null, status: 'pending' };
+
+  const isEstimated = /(概算|くらい|前後|程度|目安|〜|~|MAX|上限|仮)/i.test(text);
+
+  if (/(査定不可|買取不可|取扱不可|取り扱い不可|対象外|不可|NG|×|✕|厳し|値段つ|見送り)/i.test(text)) {
+    return { recognized: true, amount: null, status: 'rejected' };
+  }
+
+  // 例: 40万, 40.5万円, 120万
+  const manMatch = text.match(/(\d+(?:[.,]\d+)?)\s*万(?:円)?/);
+  if (manMatch) {
+    const num = parseFloat(manMatch[1].replace(/,/g, ''));
+    if (!Number.isNaN(num)) {
+      return {
+        recognized: true,
+        amount: Math.round(num * 10000),
+        status: isEstimated ? 'estimated' : 'confirmed',
+      };
+    }
+  }
+
+  // 例: 400,000円, 400000, 1,150,000
+  const yenMatches = text.match(/(\d{1,3}(?:,\d{3})+|\d{3,})(?:\s*円)?/g);
+  if (yenMatches && yenMatches.length > 0) {
+    // 最も大きい数値、または最後の数値を採用（行頭に番号が残っていない場合に強い）
+    const candidate = yenMatches[yenMatches.length - 1].replace(/[,円\s]/g, '');
+    const num = parseInt(candidate, 10);
+    if (!Number.isNaN(num) && num >= 100) {
+      return {
+        recognized: true,
+        amount: num,
+        status: isEstimated ? 'estimated' : 'confirmed',
+      };
+    }
+  }
+
+  return { recognized: false, amount: null, status: 'pending' };
+}
+
+function extractLeadingItemNumber(line: string): { itemNumber: number | null; rest: string } {
+  const normalized = normalizeDigits(line).trim();
+  if (!normalized) return { itemNumber: null, rest: '' };
+
+  for (let i = 0; i < CIRCLED_NUMBERS.length; i++) {
+    if (normalized.startsWith(CIRCLED_NUMBERS[i])) {
+      return {
+        itemNumber: i + 1,
+        rest: normalized.slice(CIRCLED_NUMBERS[i].length).trim(),
+      };
+    }
+    const idx = normalized.indexOf(CIRCLED_NUMBERS[i]);
+    if (idx >= 0 && idx <= 4) {
+      return {
+        itemNumber: i + 1,
+        rest: normalized.slice(idx + CIRCLED_NUMBERS[i].length).trim(),
+      };
+    }
+  }
+
+  const numPrefixMatch = normalized.match(/^(?:No\.?|#|\[)?(\d{1,2})(?:[.)：:\]\s]+)(.*)$/i);
+  if (numPrefixMatch) {
+    const num = parseInt(numPrefixMatch[1], 10);
+    if (num >= 1 && num <= 50) {
+      return { itemNumber: num, rest: numPrefixMatch[2].trim() };
+    }
+  }
+
+  return { itemNumber: null, rest: normalized };
+}
+
+export interface ParsedReplyEntry {
+  itemId: string;
+  itemNumber: number;
+  amount: number | null;
+  status: AppraisalStatus;
+  memo: string;
+  matchedRaw: string;
+  isMissing: boolean;
+}
+
+export interface ParseVendorReplyResult {
+  entries: ParsedReplyEntry[];
+  warnings: string[];
+  missingItemNumbers: number[];
+  parsedCount: number;
+}
+
+/**
+ * 業者からのLINE返信テキストを高精度でパースする
+ */
+export function parseVendorReplyText(
+  rawText: string,
+  items: ItemRecord[],
+  replyFormat: VendorReplyFormat
+): ParseVendorReplyResult {
+  const sortedItems = [...items].sort((a, b) => a.itemNumber - b.itemNumber);
+  const rawLines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+
+  const warnings: string[] = [];
+
+  // 1. まず番号付きブロック（例：①ロレックス...\n金額：400000）としてグループ化できるか試みる
+  interface NumberedBlock {
+    itemNumber: number;
+    lines: string[];
+  }
+  const blocks: NumberedBlock[] = [];
+  let currentBlock: NumberedBlock | null = null;
+  let hasExplicitNumbers = false;
+
+  for (const line of rawLines) {
+    const { itemNumber, rest } = extractLeadingItemNumber(line);
+    if (itemNumber !== null) {
+      hasExplicitNumbers = true;
+      currentBlock = { itemNumber, lines: rest ? [rest] : [] };
+      blocks.push(currentBlock);
+    } else if (currentBlock) {
+      currentBlock.lines.push(line);
+    }
+  }
+
+  const mappedByItemNumber = new Map<
+    number,
+    { amount: number | null; status: AppraisalStatus; memo: string; matchedRaw: string }
+  >();
+
+  if (hasExplicitNumbers) {
+    const unknownNumbers: number[] = [];
+    for (const block of blocks) {
+      const targetItem = sortedItems.find((it) => it.itemNumber === block.itemNumber);
+      if (!targetItem) {
+        unknownNumbers.push(block.itemNumber);
+        continue;
+      }
+      // ブロック内の各行のうち「金額：」や数値・NGが含まれる行を評価
+      const combined = block.lines.join(' ');
+      // 商品名行だけに数字（例：バーキン30、Ref.126234）が含まれる誤認を防ぐため、
+      // 「金額」行がある場合はそちらを優先、なければ最後の行を優先して解析
+      const amountLine =
+        block.lines.find((l) => /(金額|査定|円|万|NG|不可|×)/i.test(l)) ||
+        block.lines[block.lines.length - 1] ||
+        '';
+
+      // 商品名と一致する文字列を先に取り除いて型番数字の誤認を防ぐ
+      const cleanedLine = amountLine
+        .replace(targetItem.name, '')
+        .replace(/^金額\s*[:：]?\s*/, '')
+        .trim();
+
+      const extracted = extractAmountAndStatus(cleanedLine || combined);
+      if (extracted.recognized) {
+        mappedByItemNumber.set(block.itemNumber, {
+          amount: extracted.amount,
+          status: extracted.status,
+          memo: extracted.status === 'rejected' ? 'LINE回答：査定不可' : '',
+          matchedRaw: block.lines.join(' / '),
+        });
+      }
+    }
+    if (unknownNumbers.length > 0) {
+      warnings.push(
+        `案件に存在しない番号（${unknownNumbers
+          .map((n) => formatItemCircleNumber(n))
+          .join('・')}）が含まれていました。`
+      );
+    }
+  } else {
+    // 2. 番号がない場合は各行から金額/NG行を抽出して replyFormat に応じてマッピング
+    const extractedLines: Array<{
+      raw: string;
+      amount: number | null;
+      status: AppraisalStatus;
+    }> = [];
+
+    for (const line of rawLines) {
+      // 商品名付きフォーマットの場合は商品名を除去してから数値抽出
+      let targetLine = line;
+      let matchedItemByName: ItemRecord | undefined;
+      if (replyFormat === 'with_item_name') {
+        matchedItemByName = sortedItems.find((it) => {
+          const keywords = it.name.split(/[\s　/]+/).filter((k) => k.length >= 2);
+          return keywords.some((kw) => line.includes(kw));
+        });
+        if (matchedItemByName) {
+          for (const kw of matchedItemByName.name.split(/[\s　/]+/)) {
+            if (kw.length >= 2) targetLine = targetLine.replace(kw, ' ');
+          }
+        }
+      }
+
+      const parsed = extractAmountAndStatus(targetLine);
+      if (parsed.recognized) {
+        if (matchedItemByName && !mappedByItemNumber.has(matchedItemByName.itemNumber)) {
+          mappedByItemNumber.set(matchedItemByName.itemNumber, {
+            amount: parsed.amount,
+            status: parsed.status,
+            memo: '',
+            matchedRaw: line,
+          });
+        } else {
+          extractedLines.push({ raw: line, amount: parsed.amount, status: parsed.status });
+        }
+      }
+    }
+
+    const orderedItems =
+      replyFormat === 'bottom_to_top' ? [...sortedItems].reverse() : sortedItems;
+    const unmappedItems = orderedItems.filter(
+      (it) => !mappedByItemNumber.has(it.itemNumber)
+    );
+
+    extractedLines.forEach((ext, idx) => {
+      const target = unmappedItems[idx];
+      if (target) {
+        mappedByItemNumber.set(target.itemNumber, {
+          amount: ext.amount,
+          status: ext.status,
+          memo: '',
+          matchedRaw: ext.raw,
+        });
+      }
+    });
+
+    if (extractedLines.length > unmappedItems.length) {
+      warnings.push(
+        `商品点数（${sortedItems.length}点）より多い${extractedLines.length}件の金額行が検出されました。内容を確認してください。`
+      );
+    }
+  }
+
+  const missingItemNumbers: number[] = [];
+  const entries: ParsedReplyEntry[] = sortedItems.map((item) => {
+    const hit = mappedByItemNumber.get(item.itemNumber);
+    if (!hit) {
+      missingItemNumbers.push(item.itemNumber);
+      return {
+        itemId: item.id,
+        itemNumber: item.itemNumber,
+        amount: null,
+        status: 'pending',
+        memo: '',
+        matchedRaw: '',
+        isMissing: true,
+      };
+    }
+    return {
+      itemId: item.id,
+      itemNumber: item.itemNumber,
+      amount: hit.amount,
+      status: hit.status,
+      memo: hit.memo,
+      matchedRaw: hit.matchedRaw,
+      isMissing: false,
+    };
+  });
+
+  const parsedCount = entries.filter((e) => !e.isMissing).length;
+  if (missingItemNumbers.length > 0 && rawText.trim().length > 0) {
+    warnings.unshift(
+      `商品点数（${sortedItems.length}点）に対して ${parsedCount}件のみ抽出されました。未抽出：${missingItemNumbers
+        .map((n) => formatItemCircleNumber(n))
+        .join(' ')}`
+    );
+  }
+
+  return {
+    entries,
+    warnings,
+    missingItemNumbers,
+    parsedCount,
+  };
+}
+
+export interface VendorBreakdown {
+  vendor: VendorRecord;
+  itemCount: number;
+  subtotal: number;
+  shippingFee: number;
+  netProceeds: number;
+  freeShippingApplied: boolean;
+  amountToFreeShipping: number;
+}
+
+export interface DecisionSummary {
+  selectedCount: number;
+  totalItems: number;
+  grossTotal: number;
+  totalShipping: number;
+  netProceeds: number;
+  pricedPurchaseCount: number;
+  totalPurchaseCost: number;
+  pricedNetProceeds: number;
+  estimatedProfit: number | null;
+  profitMargin: number | null;
+  vendorBreakdowns: VendorBreakdown[];
+}
+
+export function calculateDecisionSummary(
+  items: ItemRecord[],
+  vendors: VendorRecord[],
+  appraisals: AppraisalRecord[],
+  selectionByItemId: Record<string, string | null>
+): DecisionSummary {
+  const vendorMap = new Map(vendors.map((v) => [v.id, v]));
+  const groupTotals = new Map<string, { count: number; subtotal: number }>();
+
+  let selectedCount = 0;
+  let pricedPurchaseCount = 0;
+  let totalPurchaseCost = 0;
+  let grossTotal = 0;
+
+  // 仕入値が入力されている商品群だけで粗利を計算する場合用
+  const itemNetContribution = new Map<string, number>();
+
+  for (const item of items) {
+    const vendorId = selectionByItemId[item.id];
+    if (!vendorId) continue;
+
+    const appraisal = appraisals.find(
+      (a) => a.itemId === item.id && a.vendorId === vendorId
+    );
+    if (!appraisal || appraisal.amount === null || appraisal.status === 'rejected') {
+      continue;
+    }
+
+    selectedCount += 1;
+    grossTotal += appraisal.amount;
+    itemNetContribution.set(item.id, appraisal.amount);
+
+    const prev = groupTotals.get(vendorId) || { count: 0, subtotal: 0 };
+    groupTotals.set(vendorId, {
+      count: prev.count + 1,
+      subtotal: prev.subtotal + appraisal.amount,
+    });
+  }
+
+  const vendorBreakdowns: VendorBreakdown[] = [];
+  let totalShipping = 0;
+
+  for (const [vendorId, info] of groupTotals.entries()) {
+    const vendor = vendorMap.get(vendorId);
+    if (!vendor) continue;
+    const isFree =
+      vendor.freeShippingThreshold === 0 ||
+      info.subtotal >= vendor.freeShippingThreshold;
+    const shippingFee = isFree ? 0 : vendor.shippingFee;
+    totalShipping += shippingFee;
+    vendorBreakdowns.push({
+      vendor,
+      itemCount: info.count,
+      subtotal: info.subtotal,
+      shippingFee,
+      netProceeds: info.subtotal - shippingFee,
+      freeShippingApplied: isFree,
+      amountToFreeShipping:
+        vendor.freeShippingThreshold > 0 && !isFree
+          ? vendor.freeShippingThreshold - info.subtotal
+          : 0,
+    });
+  }
+
+  const netProceeds = grossTotal - totalShipping;
+
+  // 仕入値が入っている商品の合計を計算
+  let pricedSubtotal = 0;
+  for (const item of items) {
+    if (item.purchasePrice !== null && itemNetContribution.has(item.id)) {
+      pricedPurchaseCount += 1;
+      totalPurchaseCost += item.purchasePrice;
+      pricedSubtotal += itemNetContribution.get(item.id) || 0;
+    }
+  }
+
+  // 全選択商品に仕入値がある場合は送料も引いた完全粗利、一部の場合は該当商品ベースの粗利（全選択時は送料差引後）
+  const effectiveNetForProfit =
+    pricedPurchaseCount === selectedCount && selectedCount > 0
+      ? netProceeds
+      : pricedSubtotal;
+
+  const estimatedProfit =
+    pricedPurchaseCount > 0 ? effectiveNetForProfit - totalPurchaseCost : null;
+  const profitMargin =
+    estimatedProfit !== null && effectiveNetForProfit > 0
+      ? (estimatedProfit / effectiveNetForProfit) * 100
+      : null;
+
+  return {
+    selectedCount,
+    totalItems: items.length,
+    grossTotal,
+    totalShipping,
+    netProceeds,
+    pricedPurchaseCount,
+    totalPurchaseCost,
+    pricedNetProceeds: effectiveNetForProfit,
+    estimatedProfit,
+    profitMargin,
+    vendorBreakdowns,
+  };
+}

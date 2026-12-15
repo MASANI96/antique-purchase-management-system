@@ -1,0 +1,6 @@
+{
+  "name": "古物買取・業者査定管理システム",
+  "description": "ブランド品・時計・貴金属の買取店舗向け、複数業者への査定依頼・結果回収・売却先決定を一貫管理する業務ツール",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
