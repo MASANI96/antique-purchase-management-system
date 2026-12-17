@@ -1,9 +1,11 @@
 import {
   Camera,
   Check,
+  CheckCheck,
   Copy,
   ExternalLink,
   Plus,
+  Send,
   Trash2,
   X,
 } from 'lucide-react';
@@ -33,6 +35,7 @@ export function CaseRequestPage() {
   const navigate = useNavigate();
   const {
     snapshot,
+    updateCase,
     addItemToCase,
     updateItem,
     deleteItem,
@@ -49,6 +52,7 @@ export function CaseRequestPage() {
   );
 
   const [formatMode, setFormatMode] = useState<'with_url' | 'text_only'>('with_url');
+  const [includeCaseTag, setIncludeCaseTag] = useState(true);
   const [copied, setCopied] = useState(false);
 
   // 商品追加フォーム用
@@ -62,8 +66,10 @@ export function CaseRequestPage() {
 
   const lineText = useMemo(() => {
     if (!caseRecord) return '';
-    return buildLineRequestText(caseRecord.id, items, origin, formatMode);
-  }, [caseRecord, items, origin, formatMode]);
+    return buildLineRequestText(caseRecord.id, items, origin, formatMode, {
+      includeCaseTag,
+    });
+  }, [caseRecord, items, origin, formatMode, includeCaseTag]);
 
   if (!caseRecord) {
     return (
@@ -172,7 +178,7 @@ export function CaseRequestPage() {
                 <button
                   type="button"
                   onClick={() => setFormatMode('with_url')}
-                  className={`min-h-[40px] rounded px-3 text-xs font-semibold transition-colors ${
+                  className={`min-h-[44px] rounded px-3 text-xs font-semibold transition-colors ${
                     formatMode === 'with_url'
                       ? 'bg-[#1E3A5F] text-white'
                       : 'text-[#475569] hover:bg-white hover:text-[#0F172A]'
@@ -183,7 +189,7 @@ export function CaseRequestPage() {
                 <button
                   type="button"
                   onClick={() => setFormatMode('text_only')}
-                  className={`min-h-[40px] rounded px-3 text-xs font-semibold transition-colors ${
+                  className={`min-h-[44px] rounded px-3 text-xs font-semibold transition-colors ${
                     formatMode === 'text_only'
                       ? 'bg-[#1E3A5F] text-white'
                       : 'text-[#475569] hover:bg-white hover:text-[#0F172A]'
@@ -192,6 +198,24 @@ export function CaseRequestPage() {
                   テキストのみ（LINE画像添付用）
                 </button>
               </div>
+
+              {/* 管理IDタグ付与トグル */}
+              <label className="mt-3 flex min-h-[44px] cursor-pointer items-center justify-between gap-3 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-[#0F172A]">
+                    管理IDタグ（<span className="font-mono">[管理ID: {caseRecord.id}]</span>）を末尾に含める（自動判別用）
+                  </div>
+                  <div className="text-[11px] text-[#64748B]">
+                    業者が引用返信した際、一括回収画面で案件を自動特定できます
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={includeCaseTag}
+                  onChange={(e) => setIncludeCaseTag(e.target.checked)}
+                  className="h-5 w-5 shrink-0 accent-[#1E3A5F]"
+                />
+              </label>
 
               {/* プレビューテキストエリア */}
               <div className="mt-3">
@@ -250,6 +274,78 @@ export function CaseRequestPage() {
                 >
                   URLコピー
                 </button>
+              </div>
+            </section>
+
+            {/* 依頼送信済みの業者記録 */}
+            <section className="mt-4 rounded-lg border border-[#E2E8F0] bg-white p-4 md:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="flex items-center gap-1.5 text-base font-semibold text-[#0F172A]">
+                    <Send className="h-4 w-4 text-[#1E3A5F]" />
+                    依頼送信済みの業者記録
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#475569]">
+                    LINEで依頼を送った業者にチェックを入れると、回答の自動振分精度が上がります
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const allIds = snapshot.vendors.map((v) => v.id);
+                    updateCase(caseRecord.id, { requestedVendorIds: allIds });
+                    showToast('すべての買取業者を送信済みに記録しました');
+                  }}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-md border border-[#1E3A5F] bg-white px-3 text-xs font-semibold text-[#1E3A5F] hover:bg-[#EFF6FF] whitespace-nowrap"
+                >
+                  <CheckCheck className="h-4 w-4" />
+                  すべて送信済みにする
+                </button>
+              </div>
+
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {snapshot.vendors.map((v) => {
+                  const requestedIds = Array.isArray(caseRecord.requestedVendorIds)
+                    ? caseRecord.requestedVendorIds
+                    : [];
+                  const isRequested = requestedIds.includes(v.id);
+                  return (
+                    <button
+                      key={v.id}
+                      type="button"
+                      onClick={() => {
+                        const next = isRequested
+                          ? requestedIds.filter((id) => id !== v.id)
+                          : [...requestedIds, v.id];
+                        updateCase(caseRecord.id, { requestedVendorIds: next });
+                        showToast(
+                          isRequested
+                            ? `${v.name} の送信記録を解除しました`
+                            : `${v.name} を送信済みに記録しました`
+                        );
+                      }}
+                      className={`flex min-h-[44px] items-center justify-between gap-2 rounded-md border px-3 py-2 text-left transition-colors ${
+                        isRequested
+                          ? 'border-[#059669] bg-[#ECFDF5] text-[#059669]'
+                          : 'border-[#E2E8F0] bg-white text-[#475569] hover:bg-[#F8FAFC]'
+                      }`}
+                    >
+                      <span className="truncate text-xs font-semibold">
+                        {v.name}
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1 text-[11px] font-semibold whitespace-nowrap">
+                        {isRequested ? (
+                          <>
+                            <Check className="h-4 w-4" />
+                            送信済
+                          </>
+                        ) : (
+                          '未送信'
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </section>
           </div>

@@ -8,6 +8,7 @@ export interface CaseRecord {
   closerName: string; // 予備カラム：クロージング担当者名
   referrerName: string; // 予備カラム：紹介者名・別会社区分含む
   memo: string; // 社内用ヒアリングメモ（業者向け共有ページには非表示）
+  requestedVendorIds: string[]; // この案件を査定依頼送信済みの買取業者ID配列
   createdAt: string;
 }
 

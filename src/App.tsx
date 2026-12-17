@@ -1,6 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
 import { WorkspaceProvider } from './context/WorkspaceContext';
+import { AutoCollectPage } from './pages/AutoCollectPage';
 import { CaseCollectPage } from './pages/CaseCollectPage';
 import { CaseDecidePage } from './pages/CaseDecidePage';
 import { CaseListPage } from './pages/CaseListPage';
@@ -25,6 +26,7 @@ export default function App() {
                 <Routes>
                   <Route path="/" element={<CaseListPage />} />
                   <Route path="/cases/new" element={<CaseNewPage />} />
+                  <Route path="/collect" element={<AutoCollectPage />} />
                   <Route path="/cases/:caseId/request" element={<CaseRequestPage />} />
                   <Route path="/cases/:caseId/collect" element={<CaseCollectPage />} />
                   <Route path="/cases/:caseId/decide" element={<CaseDecidePage />} />

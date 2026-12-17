@@ -45,6 +45,7 @@ export function AppShell({ children }: AppShellProps) {
   const isHome = location.pathname === '/';
   const isNewOrRequest =
     location.pathname === '/cases/new' || location.pathname.endsWith('/request');
+  const isAutoCollect = location.pathname === '/collect';
   const isCollect = location.pathname.endsWith('/collect');
   const isDecide = location.pathname.endsWith('/decide');
   const isSettings = location.pathname === '/settings';
@@ -96,6 +97,18 @@ export function AppShell({ children }: AppShellProps) {
           >
             <FilePlus2 className="h-4 w-4 shrink-0" />
             新規案件・依頼作成
+          </Link>
+
+          <Link
+            to="/collect"
+            className={`flex h-10 items-center gap-2.5 rounded-md px-3 text-sm font-medium transition-colors whitespace-nowrap ${
+              isAutoCollect
+                ? 'bg-[#1E3A5F] text-white'
+                : 'text-[#475569] hover:bg-[#F8FAFC] hover:text-[#0F172A]'
+            }`}
+          >
+            <Inbox className="h-4 w-4 shrink-0" />
+            業者回答の自動振分
           </Link>
 
           <Link
@@ -171,8 +184,11 @@ export function AppShell({ children }: AppShellProps) {
           <div className="hidden md:block text-sm font-medium text-[#475569]">
             {isHome && '案件一覧'}
             {location.pathname === '/cases/new' && '03 新規案件・査定依頼作成'}
+            {location.pathname === '/collect' && '業者回答の自動振分（結果回収）'}
             {location.pathname.endsWith('/request') && '03 複数業者への査定依頼'}
-            {location.pathname.endsWith('/collect') && '04 査定結果の回収・一覧化'}
+            {location.pathname.endsWith('/collect') &&
+              !isAutoCollect &&
+              '04 査定結果の回収・一覧化'}
             {location.pathname.endsWith('/decide') && '05 売却先の決定'}
             {isSettings && '設定・業者マスタ管理'}
           </div>
@@ -245,13 +261,11 @@ export function AppShell({ children }: AppShellProps) {
 
           <button
             type="button"
-            onClick={() =>
-              navigate(
-                targetCaseId ? `/cases/${targetCaseId}/collect` : '/cases/new'
-              )
-            }
+            onClick={() => navigate('/collect')}
             className={`flex min-h-[44px] flex-col items-center justify-center gap-1 text-[10px] font-medium whitespace-nowrap ${
-              isCollect ? 'text-[#1E3A5F] font-semibold' : 'text-[#64748B]'
+              isAutoCollect || isCollect
+                ? 'text-[#1E3A5F] font-semibold'
+                : 'text-[#64748B]'
             }`}
           >
             <Inbox className="h-5 w-5" />

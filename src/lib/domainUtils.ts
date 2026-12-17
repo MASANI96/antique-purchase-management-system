@@ -1,6 +1,7 @@
 import {
   AppraisalRecord,
   AppraisalStatus,
+  CaseRecord,
   CaseStatus,
   ItemRecord,
   VendorRecord,
@@ -180,34 +181,40 @@ export function buildLineRequestText(
   caseId: string,
   items: ItemRecord[],
   origin: string,
-  mode: 'with_url' | 'text_only'
+  mode: 'with_url' | 'text_only',
+  options?: { includeCaseTag?: boolean }
 ): string {
   const sorted = [...items].sort((a, b) => a.itemNumber - b.itemNumber);
   const itemLines = sorted
     .map((item) => `${formatItemCircleNumber(item.itemNumber)}${item.name}\n金額：`)
     .join('\n\n');
 
+  const includeTag = options?.includeCaseTag ?? true;
+
+  let body: string;
   if (mode === 'with_url') {
-    return [
+    body = [
       'いつもお世話になっております。下記商品の査定をお願いいたします。',
       `商品写真URL：${origin}/share/${caseId}`,
       '',
       itemLines,
     ].join('\n');
+  } else {
+    const rangeStr =
+      sorted.length <= 1
+        ? formatItemCircleNumber(1)
+        : `${formatItemCircleNumber(sorted[0].itemNumber)}〜${formatItemCircleNumber(
+            sorted[sorted.length - 1].itemNumber
+          )}`;
+
+    body = [
+      `いつもお世話になっております。お送りした写真${rangeStr}の査定をお願いいたします。`,
+      '',
+      itemLines,
+    ].join('\n');
   }
 
-  const rangeStr =
-    sorted.length <= 1
-      ? formatItemCircleNumber(1)
-      : `${formatItemCircleNumber(sorted[0].itemNumber)}〜${formatItemCircleNumber(
-          sorted[sorted.length - 1].itemNumber
-        )}`;
-
-  return [
-    `いつもお世話になっております。お送りした写真${rangeStr}の査定をお願いいたします。`,
-    '',
-    itemLines,
-  ].join('\n');
+  return includeTag ? `${body}\n\n[管理ID: ${caseId}]` : body;
 }
 
 /**
@@ -325,7 +332,11 @@ export function parseVendorReplyText(
   replyFormat: VendorReplyFormat
 ): ParseVendorReplyResult {
   const sortedItems = [...items].sort((a, b) => a.itemNumber - b.itemNumber);
-  const rawLines = rawText
+  const sanitizedText = rawText.replace(
+    /\[?\s*管理ID\s*[:：]\s*[A-Z0-9-]+\s*\]?/gi,
+    ''
+  );
+  const rawLines = sanitizedText
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter((l) => l.length > 0);
@@ -501,6 +512,303 @@ export function parseVendorReplyText(
     warnings,
     missingItemNumbers,
     parsedCount,
+  };
+}
+
+export interface CaseMatchCandidate {
+  caseRecord: CaseRecord;
+  items: ItemRecord[];
+  score: number;
+  confidence: 'high' | 'medium' | 'low';
+  reasons: string[];
+  hasVendorReplied: boolean;
+  isVendorRequested: boolean;
+  parseResult: ParseVendorReplyResult;
+}
+
+export interface MatchCasesInput {
+  rawText: string;
+  vendor: VendorRecord;
+  cases: CaseRecord[];
+  items: ItemRecord[];
+  appraisals: AppraisalRecord[];
+  includeDecided: boolean;
+}
+
+export interface MatchCasesOutput {
+  candidates: CaseMatchCandidate[];
+  isAmbiguous: boolean;
+  ambiguityMessage: string | null;
+}
+
+/**
+ * 返信テキスト内の有効金額/NG行・ブロック数をカウント
+ */
+function countDetectedAmountEntries(rawText: string): number {
+  const sanitized = rawText.replace(
+    /\[?\s*管理ID\s*[:：]\s*[A-Z0-9-]+\s*\]?/gi,
+    ''
+  );
+  const lines = sanitized
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+
+  if (lines.length === 0) return 0;
+
+  const blocks: Array<{ lines: string[] }> = [];
+  let current: { lines: string[] } | null = null;
+  let hasExplicitNumbers = false;
+
+  for (const line of lines) {
+    const { itemNumber, rest } = extractLeadingItemNumber(line);
+    if (itemNumber !== null) {
+      hasExplicitNumbers = true;
+      current = { lines: rest ? [rest] : [] };
+      blocks.push(current);
+    } else if (current) {
+      current.lines.push(line);
+    }
+  }
+
+  if (hasExplicitNumbers) {
+    let count = 0;
+    for (const block of blocks) {
+      const amountLine =
+        block.lines.find((l) => /(金額|査定|円|万|NG|不可|×)/i.test(l)) ||
+        block.lines[block.lines.length - 1] ||
+        '';
+      const cleaned = amountLine.replace(/^金額\s*[:：]?\s*/, '').trim();
+      const extracted = extractAmountAndStatus(cleaned || block.lines.join(' '));
+      if (extracted.recognized) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  let count = 0;
+  for (const line of lines) {
+    if (extractAmountAndStatus(line).recognized) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+/**
+ * 買取業者からのLINE回答テキストを横断照合し、該当案件候補をスコアリングする
+ */
+export function matchCasesForVendorReply(
+  input: MatchCasesInput
+): MatchCasesOutput {
+  const { rawText, vendor, cases, items, appraisals, includeDecided } = input;
+  const targetCases = includeDecided
+    ? cases
+    : cases.filter((c) => c.status !== 'decided');
+
+  const rawLower = rawText.toLowerCase();
+  const detectedCount = countDetectedAmountEntries(rawText);
+
+  const rawCandidates = targetCases.map((c) => {
+    const caseItems = items
+      .filter((i) => i.caseId === c.id)
+      .sort((a, b) => a.itemNumber - b.itemNumber);
+    const caseAppraisals = appraisals.filter((a) => a.caseId === c.id);
+    const parseResult = parseVendorReplyText(
+      rawText,
+      caseItems,
+      vendor.replyFormat
+    );
+
+    let score = 0;
+    const reasons: string[] = [];
+
+    // 1. 案件ID一致（最優先）
+    if (rawLower.includes(c.id.toLowerCase())) {
+      score += 1000;
+      reasons.push('案件ID一致');
+    }
+
+    // 2. 商品名・型番キーワード一致
+    let matchedItemCount = 0;
+    for (const item of caseItems) {
+      const tokens = item.name
+        .split(/[\s　/・]+/)
+        .map((t) => t.trim())
+        .filter((t) => t.length >= 2);
+      if (tokens.some((token) => rawLower.includes(token.toLowerCase()))) {
+        matchedItemCount += 1;
+      }
+    }
+    if (caseItems.length > 0 && matchedItemCount > 0) {
+      score += Math.round(120 * (matchedItemCount / caseItems.length));
+      reasons.push(`商品名一致 (${matchedItemCount}/${caseItems.length}点)`);
+    }
+
+    // 3. 商品点数の一致
+    if (detectedCount > 0 && caseItems.length > 0) {
+      if (detectedCount === caseItems.length) {
+        score += 50;
+        reasons.push(`点数一致 (${caseItems.length}点)`);
+      } else if (detectedCount > caseItems.length) {
+        score -= 40;
+      }
+    }
+
+    // 4. 対象業者の回答状況・送信履歴
+    const hasVendorReplied = caseAppraisals.some(
+      (a) => a.vendorId === vendor.id && a.status !== 'pending'
+    );
+    if (!hasVendorReplied) {
+      score += 40;
+      reasons.push('この業者：未回答');
+    } else {
+      score -= 20;
+      reasons.push('この業者：回答済');
+    }
+
+    const requestedIds = Array.isArray(c.requestedVendorIds)
+      ? c.requestedVendorIds
+      : [];
+    const isVendorRequested = requestedIds.includes(vendor.id);
+    if (requestedIds.length > 0) {
+      if (isVendorRequested) {
+        score += 35;
+        reasons.push('依頼送信済');
+      } else {
+        score -= 30;
+        reasons.push('送信記録外');
+      }
+    }
+
+    // 5. 価格帯・仕入値との近似性
+    let comparableCount = 0;
+    let inRangeCount = 0;
+    let wideRangeCount = 0;
+
+    for (const entry of parseResult.entries) {
+      if (entry.isMissing || entry.amount === null || entry.amount <= 0) {
+        continue;
+      }
+      const targetItem = caseItems.find((it) => it.id === entry.itemId);
+      if (!targetItem) continue;
+
+      let basePrice: number | null =
+        targetItem.purchasePrice !== null && targetItem.purchasePrice > 0
+          ? targetItem.purchasePrice
+          : null;
+
+      if (basePrice === null) {
+        const otherAmounts = caseAppraisals
+          .filter(
+            (a) =>
+              a.itemId === targetItem.id &&
+              a.vendorId !== vendor.id &&
+              a.status !== 'rejected' &&
+              a.status !== 'pending' &&
+              a.amount !== null &&
+              a.amount > 0
+          )
+          .map((a) => a.amount as number);
+        if (otherAmounts.length > 0) {
+          basePrice =
+            otherAmounts.reduce((sum, val) => sum + val, 0) /
+            otherAmounts.length;
+        }
+      }
+
+      if (basePrice !== null && basePrice > 0) {
+        comparableCount += 1;
+        const ratio = entry.amount / basePrice;
+        if (ratio >= 0.4 && ratio <= 2.5) {
+          inRangeCount += 1;
+        }
+        if (ratio >= 0.15 && ratio <= 5.0) {
+          wideRangeCount += 1;
+        }
+      }
+    }
+
+    if (comparableCount > 0) {
+      if (inRangeCount * 2 >= comparableCount && inRangeCount > 0) {
+        score += 30;
+        reasons.push('価格帯近似');
+      } else if (wideRangeCount === 0) {
+        score -= 25;
+      }
+    }
+
+    // 6. 売却決定済みペナルティ
+    if (c.status === 'decided') {
+      score -= 50;
+      reasons.push('決定済');
+    }
+
+    return {
+      caseRecord: c,
+      items: caseItems,
+      score,
+      confidence: 'low' as 'high' | 'medium' | 'low',
+      reasons,
+      hasVendorReplied,
+      isVendorRequested,
+      parseResult,
+    };
+  });
+
+  // score降順（同点時は !hasVendorReplied 優先 → createdAt降順）
+  rawCandidates.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    if (a.hasVendorReplied !== b.hasVendorReplied) {
+      return a.hasVendorReplied ? 1 : -1;
+    }
+    return b.caseRecord.createdAt.localeCompare(a.caseRecord.createdAt);
+  });
+
+  const candidates: CaseMatchCandidate[] = rawCandidates.map((cand, idx) => {
+    let confidence: 'high' | 'medium' | 'low' = 'low';
+    if (cand.score >= 900) {
+      confidence = 'high';
+    } else if (
+      idx === 0 &&
+      ((rawCandidates.length >= 2 &&
+        cand.score >= 160 &&
+        cand.score - rawCandidates[1].score >= 30) ||
+        (rawCandidates.length === 1 && cand.score >= 140))
+    ) {
+      confidence = 'high';
+    } else if (cand.score >= 70) {
+      confidence = 'medium';
+    }
+    return {
+      ...cand,
+      confidence,
+    };
+  });
+
+  let isAmbiguous = false;
+  let ambiguityMessage: string | null = null;
+
+  if (candidates.length > 0) {
+    if (
+      candidates.length >= 2 &&
+      candidates[0].score - candidates[1].score <= 25
+    ) {
+      isAmbiguous = true;
+      ambiguityMessage =
+        '一致度が近い候補が複数あります。誤登録を防ぐため、商品名や写真を確認して正しい案件を選択してください。';
+    } else if (candidates[0].confidence === 'low') {
+      isAmbiguous = true;
+      ambiguityMessage =
+        '案件を特定する手掛かりが少ないため、候補リストから正しい案件を手動で確認してください。';
+    }
+  }
+
+  return {
+    candidates,
+    isAmbiguous,
+    ambiguityMessage,
   };
 }
 

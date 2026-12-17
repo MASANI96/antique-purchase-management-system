@@ -66,6 +66,7 @@ export function buildInitialSeedData(): WorkspaceSnapshot {
       closerName: '高橋（店長）',
       referrerName: '提携FP・山田様',
       memo: 'ロレックスはギャラ付で美品。バーキンは角スレ確認のためB社にも概算取得中。顧客へは本日中に振込予定。',
+      requestedVendorIds: ['V-A', 'V-B', 'V-C', 'V-D'],
       createdAt: `${twoDaysAgo}T11:15:00`,
     },
     {
@@ -76,6 +77,7 @@ export function buildInitialSeedData(): WorkspaceSnapshot {
       closerName: '鈴木（アルバイト）',
       referrerName: '店頭ウォークイン',
       memo: 'カルティエとLVの2点持ち込み。先にLINE一斉査定を送付済み。返信待ち。',
+      requestedVendorIds: ['V-A', 'V-B', 'V-C', 'V-D'],
       createdAt: `${today}T10:30:00`,
     },
     {
@@ -86,6 +88,7 @@ export function buildInitialSeedData(): WorkspaceSnapshot {
       closerName: '高橋（店長）',
       referrerName: 'リピート顧客',
       memo: 'A社へ発送手配待ち。',
+      requestedVendorIds: ['V-A', 'V-B'],
       createdAt: `${fiveDaysAgo}T15:40:00`,
     },
   ];

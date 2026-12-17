@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   ChevronRight,
+  Inbox,
   Plus,
   Search,
 } from 'lucide-react';
@@ -137,6 +138,26 @@ export function CaseListPage() {
             <span className="ml-1 text-xs font-normal text-[#64748B]">件</span>
           </div>
         </div>
+      </div>
+
+      {/* 業者回答自動振分CTA */}
+      <div className="mt-4 flex flex-col gap-3 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] p-3.5 sm:flex-row sm:items-center sm:justify-between md:px-5">
+        <div className="min-w-0">
+          <div className="text-sm font-bold text-[#1E3A5F]">
+            買取業者からのLINE回答が届いていますか？
+          </div>
+          <p className="mt-0.5 text-xs text-[#475569]">
+            返信テキストやスクショを貼るだけで該当案件を自動判別し、そのまま査定結果を登録できます。
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => navigate('/collect')}
+          className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-md bg-[#1E3A5F] px-4 text-xs font-semibold text-white hover:bg-[#162C49] whitespace-nowrap"
+        >
+          <Inbox className="h-4 w-4 shrink-0" />
+          <span>業者回答を取り込む（自動判別）</span>
+        </button>
       </div>
 
       {/* 検索＆ステータスフィルタ */}

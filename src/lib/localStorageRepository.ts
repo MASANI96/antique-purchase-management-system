@@ -30,8 +30,14 @@ function readStorage(): WorkspaceSnapshot {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
       return seed;
     }
+    const normalizedCases: CaseRecord[] = (parsed.cases ?? []).map((c) => ({
+      ...c,
+      requestedVendorIds: Array.isArray(c.requestedVendorIds)
+        ? c.requestedVendorIds
+        : [],
+    }));
     return {
-      cases: parsed.cases ?? [],
+      cases: normalizedCases,
       items: parsed.items ?? [],
       appraisals: parsed.appraisals ?? [],
       vendors: parsed.vendors ?? [],
@@ -97,6 +103,7 @@ export const localStorageRepository: AppraisalRepository = {
       closerName: input.closerName.trim(),
       referrerName: input.referrerName.trim(),
       memo: input.memo.trim(),
+      requestedVendorIds: [],
       createdAt: nowIso,
     };
 

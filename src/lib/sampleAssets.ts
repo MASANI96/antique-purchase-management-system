@@ -1,3 +1,6 @@
+import { ItemRecord } from '../types/domain';
+import { formatItemCircleNumber } from './domainUtils';
+
 // 外部URL切れを起こさないローカルSVGデータURIによる商品プレースホルダー＆デモ用LINEスクショ生成
 
 function encodeSvg(svg: string): string {
@@ -180,4 +183,141 @@ export function generateDemoLineScreenshot(itemNames: string[]): string {
   ${thirdBlock}
 </svg>
 `);
+}
+
+export type DemoScreenshotPresetKey = 'case1' | 'case2' | 'amount_only';
+
+export interface DemoLineScreenshotPreset {
+  key: DemoScreenshotPresetKey;
+  label: string;
+  imageSrc: string;
+  ocrText: string;
+}
+
+export const DEMO_LINE_SCREENSHOT_CASE1 = generateDemoLineScreenshot([
+  'ロレックス デイトジャスト 126234 ブルー',
+  'エルメス バーキン30 トゴ ノワール B刻印',
+  'K18 喜平ネックレス 6面W 30.2g 50cm',
+]);
+
+export const DEMO_LINE_SCREENSHOT_CASE2 = encodeSvg(`
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 340" width="420" height="340">
+  <rect width="420" height="340" fill="#7494C0"/>
+  <rect width="420" height="54" fill="#1E293B"/>
+  <text x="20" y="34" font-family="sans-serif" font-size="15" font-weight="600" fill="#FFFFFF">買取査定グループ（B社 担当：高橋）</text>
+  <g transform="translate(20, 74)">
+    <rect width="340" height="108" rx="10" fill="#FFFFFF" stroke="#CBD5E1"/>
+    <rect x="12" y="10" width="316" height="32" rx="4" fill="#F1F5F9"/>
+    <text x="20" y="30" font-family="sans-serif" font-size="11" fill="#64748B">写真引用: ① カルティエ ラブブレス #17 K18YG</text>
+    <text x="14" y="68" font-family="sans-serif" font-size="14" font-weight="700" fill="#0F172A">745,000円（新型・保証書付で確定）</text>
+    <text x="14" y="90" font-family="sans-serif" font-size="11" fill="#475569">保証期限：回答日より3日間</text>
+    <text x="295" y="96" font-family="sans-serif" font-size="10" fill="#94A3B8">15:10</text>
+  </g>
+  <g transform="translate(20, 200)">
+    <rect width="340" height="108" rx="10" fill="#FFFFFF" stroke="#CBD5E1"/>
+    <rect x="12" y="10" width="316" height="32" rx="4" fill="#F1F5F9"/>
+    <text x="20" y="30" font-family="sans-serif" font-size="11" fill="#64748B">写真引用: ② ルイ・ヴィトン スピーディ25</text>
+    <text x="14" y="68" font-family="sans-serif" font-size="14" font-weight="700" fill="#0F172A">168,000円（ヌメ革ヤケ小・確定）</text>
+    <text x="14" y="90" font-family="sans-serif" font-size="11" fill="#475569">ストラップ・パドロック揃い前提</text>
+    <text x="295" y="96" font-family="sans-serif" font-size="10" fill="#94A3B8">15:11</text>
+  </g>
+</svg>
+`);
+
+export const DEMO_LINE_SCREENSHOT_AMOUNT_ONLY = encodeSvg(`
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 260" width="420" height="260">
+  <rect width="420" height="260" fill="#7494C0"/>
+  <rect width="420" height="54" fill="#1E293B"/>
+  <text x="20" y="34" font-family="sans-serif" font-size="15" font-weight="600" fill="#FFFFFF">買取査定チャット（D社 スピード買取）</text>
+  <g transform="translate(20, 78)">
+    <rect width="260" height="120" rx="10" fill="#FFFFFF" stroke="#CBD5E1"/>
+    <text x="16" y="32" font-family="sans-serif" font-size="12" fill="#475569">お世話になっております！</text>
+    <text x="16" y="60" font-family="sans-serif" font-size="16" font-weight="700" fill="#0F172A">680,000円</text>
+    <text x="16" y="88" font-family="sans-serif" font-size="16" font-weight="700" fill="#0F172A">145,000円</text>
+    <text x="216" y="108" font-family="sans-serif" font-size="10" fill="#94A3B8">16:04</text>
+  </g>
+</svg>
+`);
+
+export const DEMO_OCR_TEXT_CASE1 = [
+  '①ロレックス デイトジャスト 126234 ブルー',
+  '金額：1,160,000円',
+  '',
+  '②エルメス バーキン30 トゴ ノワール B刻印',
+  '金額：2,420,000円（概算）',
+  '',
+  '③K18 喜平ネックレス 6面W 30.2g 50cm',
+  '金額：405,000円',
+].join('\n');
+
+export const DEMO_OCR_TEXT_CASE2 = [
+  '①カルティエ ラブブレス #17 K18YG 32.8g',
+  '金額：745,000円',
+  '',
+  '②ルイ・ヴィトン スピーディ25 バンドリエール',
+  '金額：168,000円',
+].join('\n');
+
+export const DEMO_OCR_TEXT_AMOUNT_ONLY = ['680,000円', '145,000円'].join('\n');
+
+export const DEMO_LINE_SCREENSHOTS: Record<
+  DemoScreenshotPresetKey,
+  DemoLineScreenshotPreset
+> = {
+  case1: {
+    key: 'case1',
+    label: '田中様(3点)スクショ',
+    imageSrc: DEMO_LINE_SCREENSHOT_CASE1,
+    ocrText: DEMO_OCR_TEXT_CASE1,
+  },
+  case2: {
+    key: 'case2',
+    label: '佐藤様(2点)スクショ',
+    imageSrc: DEMO_LINE_SCREENSHOT_CASE2,
+    ocrText: DEMO_OCR_TEXT_CASE2,
+  },
+  amount_only: {
+    key: 'amount_only',
+    label: '金額のみ(2点)スクショ',
+    imageSrc: DEMO_LINE_SCREENSHOT_AMOUNT_ONLY,
+    ocrText: DEMO_OCR_TEXT_AMOUNT_ONLY,
+  },
+};
+
+/**
+ * 疑似OCR関数（将来の Gemini API 等への差し替え用独立インターフェース）
+ */
+export function mockExtractTextFromScreenshot(params: {
+  presetKey?: DemoScreenshotPresetKey;
+  hintText?: string;
+  fallbackItems?: ItemRecord[];
+}): Promise<string> {
+  return new Promise((resolve) => {
+    window.setTimeout(() => {
+      if (params.presetKey && DEMO_LINE_SCREENSHOTS[params.presetKey]) {
+        resolve(DEMO_LINE_SCREENSHOTS[params.presetKey].ocrText);
+        return;
+      }
+
+      const trimmedHint = params.hintText?.trim();
+      if (trimmedHint) {
+        resolve(trimmedHint);
+        return;
+      }
+
+      if (params.fallbackItems && params.fallbackItems.length > 0) {
+        const first = params.fallbackItems[0];
+        const basePrice =
+          first.purchasePrice && first.purchasePrice > 0
+            ? Math.round(first.purchasePrice * 1.12)
+            : 580000;
+        resolve(
+          `${formatItemCircleNumber(first.itemNumber)}${first.name}\n金額：${basePrice.toLocaleString('ja-JP')}円`
+        );
+        return;
+      }
+
+      resolve(DEMO_OCR_TEXT_AMOUNT_ONLY);
+    }, 1200);
+  });
 }
