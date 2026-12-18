@@ -13,6 +13,15 @@ import { buildInitialSeedData } from './seedData';
 
 const STORAGE_KEY = 'kobutsu_appraisal_workspace_v1';
 
+export class StorageQuotaError extends Error {
+  constructor(
+    message = 'ブラウザの保存容量上限に達しました。不要な案件を削除するか、写真枚数を減らしてお試しください。'
+  ) {
+    super(message);
+    this.name = 'StorageQuotaError';
+  }
+}
+
 function readStorage(): WorkspaceSnapshot {
   if (typeof window === 'undefined') {
     return buildInitialSeedData();
@@ -55,6 +64,7 @@ function writeStorage(snapshot: WorkspaceSnapshot): void {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
   } catch (e) {
     console.error('Failed to persist workspace snapshot:', e);
+    throw new StorageQuotaError();
   }
 }
 

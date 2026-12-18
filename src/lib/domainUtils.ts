@@ -8,6 +8,11 @@ import {
   VendorReplyFormat,
 } from '../types/domain';
 
+// 将来のGAS + Googleドライブ移行時は 20 へ変更する想定
+export const MAX_PHOTOS_PER_ITEM = 10;
+export const PHOTO_MAX_SIDE_PX = 600;
+export const PHOTO_JPEG_QUALITY = 0.6;
+
 const CIRCLED_NUMBERS = [
   '①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩',
   '⑪', '⑫', '⑬', '⑭', '⑮', '⑯', '⑰', '⑱', '⑲', '⑳',
@@ -26,6 +31,13 @@ export function getTodayDateStr(): string {
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+export function getCurrentTimeHHMM(): string {
+  const now = new Date();
+  const h = String(now.getHours()).padStart(2, '0');
+  const m = String(now.getMinutes()).padStart(2, '0');
+  return `${h}:${m}`;
 }
 
 function parseDateParts(dateStr: string): Date {
@@ -134,7 +146,7 @@ export const VENDOR_FORMAT_LABEL: Record<VendorReplyFormat, string> = {
 };
 
 /**
- * Canvas API を用いて画像を長辺800px以下・JPEG品質0.7にリサイズしてBase64化する
+ * Canvas API を用いて画像を長辺600px以下・JPEG品質0.6にリサイズしてBase64化する
  */
 export function resizeImageToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -144,7 +156,7 @@ export function resizeImageToBase64(file: File): Promise<string> {
       const img = new Image();
       img.onerror = () => reject(new Error('画像のデコードに失敗しました'));
       img.onload = () => {
-        const maxSide = 800;
+        const maxSide = PHOTO_MAX_SIDE_PX;
         let { width, height } = img;
         if (width > maxSide || height > maxSide) {
           if (width >= height) {
@@ -166,7 +178,7 @@ export function resizeImageToBase64(file: File): Promise<string> {
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(0, 0, width, height);
         ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL('image/jpeg', 0.7));
+        resolve(canvas.toDataURL('image/jpeg', PHOTO_JPEG_QUALITY));
       };
       img.src = String(reader.result);
     };

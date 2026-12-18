@@ -99,7 +99,7 @@ export function ShareCasePage() {
                 添付写真はありません
               </div>
             ) : (
-              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3">
                 {item.photos.map((src, idx) => (
                   <button
                     key={idx}

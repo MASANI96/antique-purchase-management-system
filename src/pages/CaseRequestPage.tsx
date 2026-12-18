@@ -4,6 +4,7 @@ import {
   CheckCheck,
   Copy,
   ExternalLink,
+  Pencil,
   Plus,
   Send,
   Trash2,
@@ -14,12 +15,14 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { CaseWorkflowHeader } from '../components/CaseWorkflowHeader';
 import { useWorkspace } from '../context/WorkspaceContext';
 import {
+  MAX_PHOTOS_PER_ITEM,
   buildLineRequestText,
   formatItemCircleNumber,
   formatJPY,
   resizeImageToBase64,
 } from '../lib/domainUtils';
-import { ItemCategory } from '../types/domain';
+import { StorageQuotaError } from '../lib/localStorageRepository';
+import { ItemCategory, ItemRecord } from '../types/domain';
 
 const CATEGORIES: ItemCategory[] = [
   '時計',
@@ -60,6 +63,12 @@ export function CaseRequestPage() {
   const [newName, setNewName] = useState('');
   const [newCategory, setNewCategory] = useState<ItemCategory>('時計');
   const [newPurchasePrice, setNewPurchasePrice] = useState('');
+
+  // 商品インライン編集用
+  const [editingItemId, setEditingItemId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editCategory, setEditCategory] = useState<ItemCategory>('その他');
+  const [editPurchasePrice, setEditPurchasePrice] = useState('');
 
   const origin =
     typeof window !== 'undefined' ? window.location.origin : 'https://example.vercel.app';
@@ -111,16 +120,60 @@ export function CaseRequestPage() {
     e.preventDefault();
     if (!newName.trim()) return;
     const priceNum = newPurchasePrice ? parseInt(newPurchasePrice, 10) : NaN;
-    addItemToCase(caseRecord.id, {
-      name: newName.trim(),
-      category: newCategory,
-      photos: [],
-      purchasePrice: !Number.isNaN(priceNum) ? priceNum : null,
-    });
-    setNewName('');
-    setNewPurchasePrice('');
-    setShowAddForm(false);
-    showToast('商品を追加しました');
+    try {
+      addItemToCase(caseRecord.id, {
+        name: newName.trim(),
+        category: newCategory,
+        photos: [],
+        purchasePrice: !Number.isNaN(priceNum) ? priceNum : null,
+      });
+      setNewName('');
+      setNewPurchasePrice('');
+      setShowAddForm(false);
+      showToast('商品を追加しました');
+    } catch (err) {
+      if (err instanceof StorageQuotaError) {
+        showToast(err.message);
+      } else {
+        showToast('商品の追加に失敗しました');
+      }
+    }
+  };
+
+  const handleStartEditItem = (item: ItemRecord) => {
+    setEditingItemId(item.id);
+    setEditName(item.name);
+    setEditCategory(item.category);
+    setEditPurchasePrice(
+      item.purchasePrice !== null ? String(item.purchasePrice) : ''
+    );
+  };
+
+  const handleSaveEditItem = (itemId: string) => {
+    const trimmedName = editName.trim();
+    if (!trimmedName) {
+      showToast('商品名を入力してください');
+      return;
+    }
+    const priceNum = editPurchasePrice ? parseInt(editPurchasePrice, 10) : NaN;
+    const purchasePrice =
+      !Number.isNaN(priceNum) && priceNum >= 0 ? priceNum : null;
+
+    try {
+      updateItem(itemId, {
+        name: trimmedName,
+        category: editCategory,
+        purchasePrice,
+      });
+      setEditingItemId(null);
+      showToast('商品情報を更新しました');
+    } catch (err) {
+      if (err instanceof StorageQuotaError) {
+        showToast(err.message);
+      } else {
+        showToast('商品情報の更新に失敗しました');
+      }
+    }
   };
 
   const handleAppendPhoto = async (
@@ -130,20 +183,34 @@ export function CaseRequestPage() {
   ) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
-    const slots = Math.max(0, 3 - existingPhotos.length);
+    const slots = Math.max(0, MAX_PHOTOS_PER_ITEM - existingPhotos.length);
     if (slots === 0) {
-      showToast('写真は1商品につき3枚までです');
+      showToast(`写真は1商品につき${MAX_PHOTOS_PER_ITEM}枚までです`);
       e.target.value = '';
       return;
     }
+    let resized: string[];
     try {
-      const resized = await Promise.all(
+      resized = await Promise.all(
         Array.from(files).slice(0, slots).map(resizeImageToBase64)
       );
-      updateItem(itemId, { photos: [...existingPhotos, ...resized].slice(0, 3) });
-      showToast('写真を追加しました');
     } catch {
       showToast('写真の処理に失敗しました');
+      e.target.value = '';
+      return;
+    }
+
+    try {
+      updateItem(itemId, {
+        photos: [...existingPhotos, ...resized].slice(0, MAX_PHOTOS_PER_ITEM),
+      });
+      showToast('写真を追加しました');
+    } catch (err) {
+      if (err instanceof StorageQuotaError) {
+        showToast(err.message);
+      } else {
+        showToast('写真の保存に失敗しました');
+      }
     } finally {
       e.target.value = '';
     }
@@ -422,86 +489,181 @@ export function CaseRequestPage() {
               )}
 
               <div className="mt-3 divide-y divide-[#E2E8F0]">
-                {items.map((item) => (
-                  <div key={item.id} className="py-3 first:pt-0 last:pb-0">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-bold text-[#1E3A5F] tabular-nums">
-                            {formatItemCircleNumber(item.itemNumber)}
-                          </span>
-                          <span className="truncate text-sm font-semibold text-[#0F172A]">
-                            {item.name}
-                          </span>
+                {items.map((item) => {
+                  const isEditing = editingItemId === item.id;
+                  return (
+                    <div key={item.id} className="py-3 first:pt-0 last:pb-0">
+                      {isEditing ? (
+                        <div className="space-y-2.5 rounded-md border border-[#CBD5E1] bg-[#F8FAFC] p-3">
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-bold text-[#1E3A5F] tabular-nums">
+                              {formatItemCircleNumber(item.itemNumber)}
+                            </span>
+                            <span className="text-xs font-semibold text-[#475569]">
+                              商品情報の編集
+                            </span>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-medium text-[#475569]">
+                              商品名・型番メモ <span className="text-[#DC2626]">*</span>
+                            </label>
+                            <input
+                              type="text"
+                              value={editName}
+                              onChange={(e) => setEditName(e.target.value)}
+                              placeholder="商品名・型番メモ"
+                              className="mt-1 h-10 w-full rounded border border-[#E2E8F0] bg-white px-2.5 text-sm text-[#0F172A] focus:border-[#1E3A5F] focus:outline-none"
+                            />
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="block text-[11px] font-medium text-[#475569]">
+                                カテゴリ
+                              </label>
+                              <select
+                                value={editCategory}
+                                onChange={(e) =>
+                                  setEditCategory(e.target.value as ItemCategory)
+                                }
+                                className="mt-1 h-10 w-full rounded border border-[#E2E8F0] bg-white px-2 text-xs text-[#0F172A] focus:border-[#1E3A5F] focus:outline-none"
+                              >
+                                {CATEGORIES.map((c) => (
+                                  <option key={c} value={c}>
+                                    {c}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-medium text-[#475569]">
+                                買取金額／仕入値（任意）
+                              </label>
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                value={editPurchasePrice}
+                                onChange={(e) =>
+                                  setEditPurchasePrice(
+                                    e.target.value.replace(/[^\d]/g, '')
+                                  )
+                                }
+                                placeholder="例：1000000"
+                                className="mt-1 h-10 w-full rounded border border-[#E2E8F0] bg-white px-2.5 text-xs tabular-nums focus:border-[#1E3A5F] focus:outline-none"
+                              />
+                            </div>
+                          </div>
+                          <div className="flex justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEditingItemId(null)}
+                              className="h-9 rounded border border-[#E2E8F0] bg-white px-3 text-xs font-medium text-[#475569] hover:bg-[#F1F5F9]"
+                            >
+                              キャンセル
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleSaveEditItem(item.id)}
+                              className="h-9 rounded bg-[#1E3A5F] px-3 text-xs font-semibold text-white hover:bg-[#162C49]"
+                            >
+                              保存
+                            </button>
+                          </div>
                         </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-[#475569] tabular-nums">
-                          <span>{item.category}</span>
-                          {item.purchasePrice !== null && (
-                            <>
+                      ) : (
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <span className="text-sm font-bold text-[#1E3A5F] tabular-nums">
+                                {formatItemCircleNumber(item.itemNumber)}
+                              </span>
+                              <span className="truncate text-sm font-semibold text-[#0F172A]">
+                                {item.name}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-[#475569] tabular-nums">
+                              <span>{item.category}</span>
+                              {item.purchasePrice !== null && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span>仕入値 {formatJPY(item.purchasePrice)}</span>
+                                </>
+                              )}
                               <span aria-hidden="true">·</span>
-                              <span>仕入値 {formatJPY(item.purchasePrice)}</span>
-                            </>
-                          )}
+                              <span className="text-[#64748B]">
+                                写真 {item.photos.length}/{MAX_PHOTOS_PER_ITEM}枚
+                              </span>
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleStartEditItem(item)}
+                              aria-label="商品を編集"
+                              className="flex h-8 w-8 items-center justify-center rounded text-[#64748B] hover:bg-[#EFF6FF] hover:text-[#1E3A5F]"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            {items.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  deleteItem(item.id);
+                                  showToast('商品を削除しました');
+                                }}
+                                aria-label="商品を削除"
+                                className="flex h-8 w-8 items-center justify-center rounded text-[#94A3B8] hover:bg-[#FEF2F2] hover:text-[#DC2626]"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                      {items.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            deleteItem(item.id);
-                            showToast('商品を削除しました');
-                          }}
-                          aria-label="商品を削除"
-                          className="flex h-8 w-8 items-center justify-center rounded text-[#94A3B8] hover:bg-[#FEF2F2] hover:text-[#DC2626]"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
                       )}
-                    </div>
 
-                    <div className="mt-2 flex flex-wrap items-center gap-2">
-                      {item.photos.map((src, idx) => (
-                        <div
-                          key={idx}
-                          className="relative h-14 w-14 overflow-hidden rounded border border-[#E2E8F0]"
-                        >
-                          <img
-                            src={src}
-                            alt={`${item.name} ${idx + 1}`}
-                            className="h-full w-full object-cover"
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateItem(item.id, {
-                                photos: item.photos.filter((_, i) => i !== idx),
-                              })
-                            }
-                            className="absolute right-0.5 top-0.5 flex h-5 w-5 items-center justify-center rounded bg-[#0F172A]/75 text-white"
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        {item.photos.map((src, idx) => (
+                          <div
+                            key={idx}
+                            className="relative h-14 w-14 overflow-hidden rounded border border-[#E2E8F0]"
                           >
-                            <X className="h-3 w-3" />
-                          </button>
-                        </div>
-                      ))}
+                            <img
+                              src={src}
+                              alt={`${item.name} ${idx + 1}`}
+                              className="h-full w-full object-cover"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateItem(item.id, {
+                                  photos: item.photos.filter((_, i) => i !== idx),
+                                })
+                              }
+                              className="absolute right-0.5 top-0.5 flex h-5 w-5 items-center justify-center rounded bg-[#0F172A]/75 text-white"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </div>
+                        ))}
 
-                      {item.photos.length < 3 && (
-                        <label className="flex h-14 w-14 cursor-pointer flex-col items-center justify-center rounded border border-dashed border-[#CBD5E1] bg-[#F8FAFC] text-[10px] text-[#475569] hover:border-[#1E3A5F]">
-                          <Camera className="h-4 w-4" />
-                          <span className="mt-0.5">追加</span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            multiple
-                            className="sr-only"
-                            onChange={(e) =>
-                              handleAppendPhoto(item.id, item.photos, e)
-                            }
-                          />
-                        </label>
-                      )}
+                        {item.photos.length < MAX_PHOTOS_PER_ITEM && (
+                          <label className="flex h-14 w-14 cursor-pointer flex-col items-center justify-center rounded border border-dashed border-[#CBD5E1] bg-[#F8FAFC] text-[10px] text-[#475569] hover:border-[#1E3A5F]">
+                            <Camera className="h-4 w-4" />
+                            <span className="mt-0.5">追加</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              multiple
+                              className="sr-only"
+                              onChange={(e) =>
+                                handleAppendPhoto(item.id, item.photos, e)
+                              }
+                            />
+                          </label>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </section>
 
